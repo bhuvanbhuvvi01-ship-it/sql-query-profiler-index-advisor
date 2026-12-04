@@ -1,0 +1,37 @@
+[project]
+name = "querylens-api"
+version = "1.0.0"
+description = "PostgreSQL query profiler, slow-log analyzer and what-if index advisor"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 140
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "N"]
+ignore = [
+  "E501",  # long lines are left to the formatter; remaining ones are user-facing strings and sample SQL
+  "RUF001",  # intentional typographic characters (×, –) in user-facing messages
+  "S608",  # SQL built from validated, parsed SELECTs and quoted identifiers (see sql_guard / advisor)
+  "B008",  # FastAPI Depends() in defaults is idiomatic
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S107"]
+"app/seed.py" = ["S311"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+exclude = ["alembic/versions", ".venv"]
+
+[[tool.mypy.overrides]]
+module = ["sqlglot.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning", "ignore:.*httpx.*"]
