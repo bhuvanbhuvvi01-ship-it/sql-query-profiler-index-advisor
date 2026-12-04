@@ -1,0 +1,99 @@
+# Full stack in one command:
+#   cp .env.example .env   # set JWT_SECRET, ENCRYPTION_KEY, POSTGRES_PASSWORD, SEED_PASSWORD
+#   docker compose up --build -d
+# Demo data (builds a 300k-order shop database and runs sample analyses):
+#   docker compose --profile seed run --rm seed
+
+x-api: &api
+  build:
+    context: .
+    dockerfile: apps/api/Dockerfile
+  image: querylens-api:local
+  restart: unless-stopped
+  environment: &api-env
+    ENVIRONMENT: production
+    DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/querylens
+    REDIS_URL: redis://redis:6379
+    JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:?set ENCRYPTION_KEY in .env}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    DEMO_TARGET_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/shop_demo
+    STATEMENT_TIMEOUT_MS: ${STATEMENT_TIMEOUT_MS:-15000}
+    WHATIF_TIMEOUT_MS: ${WHATIF_TIMEOUT_MS:-60000}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: querylens
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init.sql:/docker-entrypoint-initdb.d/10-shop.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d querylens"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    <<: *api
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    healthcheck:
+      disable: true
+
+  api:
+    <<: *api
+    ports:
+      - "4000:4000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  seed:
+    <<: *api
+    profiles: ["seed"]
+    restart: "no"
+    command: ["python", "-m", "app.seed"]
+    environment:
+      <<: *api-env
+      SEED_PASSWORD: ${SEED_PASSWORD:?set SEED_PASSWORD in .env}
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    image: querylens-web:local
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_URL: http://api:4000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
